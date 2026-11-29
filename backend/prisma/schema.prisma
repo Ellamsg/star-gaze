@@ -20,6 +20,16 @@ enum AppointmentStatus {
   NO_SHOW
 }
 
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  UNDERPAID
+  CANCELLED
+  REFUNDED
+}
+
 model Client {
   id             String    @id @default(cuid())
   firstName      String
@@ -40,32 +50,83 @@ model Client {
 }
 
 model Appointment {
-  id          String             @id @default(cuid())
-  reference   String             @unique // short code for the client, e.g. NLS-8F3K2
-  manageToken String             @unique // for "view / cancel my booking" links
-  clientId    String
-  client      Client             @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  serviceId   String
-  service     Service            @relation(fields: [serviceId], references: [id])
-  staffId     String?
-  staff       Staff?             @relation(fields: [staffId], references: [id])
-  slotId      String?            @unique
-  slot        AvailabilitySlot?  @relation(fields: [slotId], references: [id], onDelete: SetNull)
-  startAt     DateTime // store UTC
-  endAt       DateTime
-  status      AppointmentStatus  @default(PENDING)
-  price       Decimal            @db.Decimal(10, 2)
-  depositPaid Decimal?           @db.Decimal(10, 2)
-  notes       String?
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
-  photos      AppointmentPhoto[]
-  items       AppointmentItem[]
+  id               String             @id @default(cuid())
+  reference        String             @unique // short code for the client, e.g. NLS-8F3K2
+  manageToken      String             @unique // for "view / cancel my booking" links
+  idempotencyKey   String?            @unique // client-generated key for retry-safe creation
+  paymentExpiresAt DateTime? // unpaid bookings release the slot after this
+  clientId         String
+  client           Client             @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  serviceId        String
+  service          Service            @relation(fields: [serviceId], references: [id])
+  staffId          String?
+  staff            Staff?             @relation(fields: [staffId], references: [id])
+  slotId           String?            @unique
+  slot             AvailabilitySlot?  @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  startAt          DateTime // store UTC
+  endAt            DateTime
+  status           AppointmentStatus  @default(PENDING)
+  price            Decimal            @db.Decimal(10, 2)
+  depositPaid      Decimal?           @db.Decimal(10, 2)
+  notes            String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  photos           AppointmentPhoto[]
+  items            AppointmentItem[]
+  payments         Payment[]
 
   @@index([clientId, startAt])
   @@index([startAt])
   @@index([status])
+  @@index([status, paymentExpiresAt])
   @@map("appointments")
+}
+
+/// One row per checkout attempt. A booking can have several attempts if a
+/// checkout expires or fails; the first PAID attempt confirms the booking.
+model Payment {
+  id            String      @id @default(cuid())
+  appointmentId String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  provider          String        @default("bachs") @db.VarChar(20)
+  reference         String        @unique // stable ref sent to Bachs
+  idempotencyKey    String        @unique // client key for this checkout attempt
+  checkoutId        String?       @unique // chk_...
+  checkoutUrl       String?       @db.Text
+  checkoutExpiresAt DateTime?
+  chargeId          String?       @unique // ch_...
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("NGN") @db.VarChar(3)
+  status            PaymentStatus @default(PENDING)
+  paidAt            DateTime?
+  failureReason     String?       @db.Text
+  needsReview       Boolean       @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([appointmentId, status])
+  @@index([status])
+  @@map("payments")
+}
+
+/// Incoming Bachs deliveries. The event id is the dedupe key: Bachs retries
+/// and replays, and the same event must never confirm a booking twice.
+model WebhookEvent {
+  id          String    @id // evt_...
+  type        String    @db.VarChar(100)
+  status      String    @default("RECEIVED") @db.VarChar(20) // RECEIVED | PROCESSING | PROCESSED | FAILED
+  attempts    Int       @default(0)
+  lastError   String?   @db.Text
+  payload     Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  processedAt DateTime?
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("webhook_events")
 }
 
 enum SlotStatus {

@@ -1550,6 +1550,10 @@ import {
   type AppointmentStatusFilter,
 } from "@/types/appointment";
 import {
+  paymentStatusLabels,
+  type PaymentSummary,
+} from "@/types/payment";
+import {
   useAppointments,
   useCancelAppointment,
   useUpdateAppointmentStatus,
@@ -1622,6 +1626,37 @@ function StatusBadge({ status }: { status: AppointmentStatus }) {
       )}
     >
       {style.label}
+    </span>
+  );
+}
+
+/** Shows the online payment state separately from the appointment state. */
+function PaymentBadge({ payment }: { payment: PaymentSummary | null }) {
+  if (!payment) return null;
+
+  const paid = payment.status === "PAID";
+  const pending = payment.status === "PENDING";
+  const label = payment.needsReview
+    ? "Payment needs review"
+    : paid
+      ? "Paid online"
+      : pending
+        ? "Checkout open"
+        : paymentStatusLabels[payment.status];
+
+  return (
+    <span
+      title={`${payment.reference} · ${payment.currency} ${payment.amount.toLocaleString()}`}
+      className={cn(
+        "inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium",
+        payment.needsReview || (!paid && !pending)
+          ? "border-rose-400/25 bg-rose-500/10 text-rose-200"
+          : paid
+            ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+            : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+      )}
+    >
+      {label}
     </span>
   );
 }
@@ -2280,6 +2315,7 @@ function AppointmentCard({
 
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <StatusBadge status={appointment.statusUi} />
+              <PaymentBadge payment={appointment.payment} />
 
               {/* When they booked: highlighted if it happened today */}
               {bookedToday ? (
@@ -2453,6 +2489,18 @@ function AppointmentDetail({
       <div className="grid gap-2.5 sm:grid-cols-2">
         <DetailRow label="Status">
           <StatusBadge status={appointment.statusUi} />
+        </DetailRow>
+        <DetailRow label="Payment">
+          {appointment.payment ? (
+            <div className="flex flex-col items-start gap-1">
+              <PaymentBadge payment={appointment.payment} />
+              <span className="text-[11px] text-muted">
+                {appointment.payment.reference}
+              </span>
+            </div>
+          ) : (
+            <span className="text-[13px] text-muted">No payment yet</span>
+          )}
         </DetailRow>
         <DetailRow label="Duration">
           <span className="text-[13px] text-cream">

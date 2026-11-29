@@ -906,9 +906,18 @@ import { formatNaira, studio } from "@/data/site";
 import { useCreateAppointment } from "@/hooks/use-appointments";
 import { usePublicDay, usePublicMonth } from "@/hooks/use-availability";
 import { useCategories } from "@/hooks/use-categories";
+import { useCreateCheckout, usePaymentStatus } from "@/hooks/use-payments";
 import { useServices } from "@/hooks/use-services";
+import { openBachsOverlay, type BachsCheckoutEvent } from "@/lib/bachs";
+import {
+  clearBooking,
+  loadBooking,
+  saveBooking,
+  type BookingSnapshot,
+} from "@/lib/booking-storage";
 import { dayKey, formatDuration, todayKey } from "@/lib/date";
-import type { BookedService, GuestFormValues } from "@/types/appointment";
+import { newIdempotencyKey } from "@/lib/idempotency";
+import type { GuestFormValues } from "@/types/appointment";
 import type { BookingStep, DayOption } from "@/types/booking";
 import type { ServiceDTO } from "@/types/service";
 
@@ -944,16 +953,16 @@ export function BookingFlow() {
   const [time, setTime] = useState<string | null>(null);
 
   const [remembered, setRemembered] = useState(false);
-  const [reference, setReference] = useState<string | null>(null);
-
-  const [booked, setBooked] = useState<{
-    services: BookedService[];
-    total: number;
-    day: DayOption;
-    time: string;
-    createdAt: string;
-  } | null>(null);
+  const [booking, setBooking] = useState<BookingSnapshot | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+
+  /* Reused across retries so a lost response cannot create a second booking. */
+  const bookingKeyRef = useRef<string | null>(null);
+  const submittingRef = useRef(false);
+  const payingRef = useRef(false);
 
   /* Used to bring the time slots into view right after a day is picked. */
   const timesRef = useRef<HTMLDivElement | null>(null);
@@ -966,6 +975,17 @@ export function BookingFlow() {
   } = useServices({ active: true });
   const { data: categories = [] } = useCategories({ active: true });
   const createBooking = useCreateAppointment();
+  const createCheckout = useCreateCheckout();
+
+  /**
+   * Polls the server while a booking is on screen. The overlay's browser event
+   * is only a hint; this query reads the webhook-confirmed state from the DB.
+   */
+  const paymentQuery = usePaymentStatus(
+    booking?.id ?? null,
+    booking?.manageToken ?? null,
+    Boolean(booking)
+  );
 
   const servicesError =
     servicesQueryError instanceof Error
@@ -979,7 +999,6 @@ export function BookingFlow() {
     register,
     handleSubmit,
     reset,
-    getValues,
     formState: { errors },
   } = useForm<GuestFormValues>({
     defaultValues: { name: "", phone: "", note: "" },
@@ -1009,6 +1028,26 @@ export function BookingFlow() {
       /* malformed or unavailable storage — start blank */
     }
   }, [reset]);
+
+  /* Restore a booking after a reload: the customer must not have to book the
+     same slot again just because a response was lost. */
+  useEffect(() => {
+    const stored = loadBooking();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (stored) setBooking(stored);
+  }, []);
+
+  /* Keep the stored snapshot in step with the current checkout key. */
+  useEffect(() => {
+    if (booking) saveBooking(booking);
+  }, [booking]);
+
+  /* Hosted-page return params are not needed once the overlay is used. */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("paid") && !params.has("cancelled")) return;
+    window.history.replaceState({}, "", window.location.pathname);
+  }, []);
 
   const chosen: ServiceDTO[] = useMemo(
     () => services.filter((service) => selectedIds.includes(service.id)),
@@ -1101,7 +1140,7 @@ export function BookingFlow() {
         ? selectedDate
           ? `${formatFullDate(selectedDate)}${time ? ` · ${formatTime(time)}` : ""}`
           : "Pick a day and a time"
-        : `Total ${formatNaira(total)} · paid in studio`;
+        : `Total ${formatNaira(total)} · pay online`;
 
   function toggleService(id: string) {
     setSelectedIds((current) =>
@@ -1112,25 +1151,21 @@ export function BookingFlow() {
     // Slot length depends on the services, so make the client re-pick a time.
     setSelectedDate(null);
     setTime(null);
-    setReference(null);
   }
 
   function pickDay(id: string) {
     setSelectedDate(id);
     setTime(null); // the open times depend on the day
-    setReference(null);
   }
 
   function changeMonth(next: string) {
     setMonth(next);
     setSelectedDate(null);
     setTime(null);
-    setReference(null);
   }
 
   function pickTime(value: string) {
     setTime(value);
-    setReference(null);
   }
 
   function goToStep(next: BookingStep) {
@@ -1143,30 +1178,134 @@ export function BookingFlow() {
     goToStep(step === 2 ? 1 : 0);
   }
 
-  const submitBooking = handleSubmit(async (values) => {
-    if (!chosenSlot) {
-      setSubmitError("Pick a time again — that slot is no longer available.");
-      return;
+  function handleCheckoutEvent(event: BachsCheckoutEvent) {
+    switch (event.type) {
+      case "checkout.completed":
+        // The browser event is only a hint. The webhook is the source of truth,
+        // so keep polling until the server reports PAID.
+        setAwaitingConfirmation(true);
+        setPayError(null);
+        void paymentQuery.refetch();
+        break;
+      case "checkout.failed":
+        setAwaitingConfirmation(false);
+        setPayError("That payment did not go through. You can try again.");
+        void paymentQuery.refetch();
+        break;
+      case "checkout.expired":
+        setAwaitingConfirmation(false);
+        setPayError("That checkout expired. Start a new payment attempt.");
+        // An expired checkout cannot be reused; the next attempt needs a fresh
+        // Payment row (and therefore a fresh key).
+        setBooking((current) =>
+          current ? { ...current, paymentKey: null } : current,
+        );
+        void paymentQuery.refetch();
+        break;
+      case "checkout.error": {
+        setAwaitingConfirmation(false);
+        const message =
+          typeof event.data.message === "string"
+            ? event.data.message
+            : "The payment window could not open.";
+        setPayError(message);
+        break;
+      }
+      case "checkout.closed":
+        // Closing after paying is fine; the poll/webhook will catch it.
+        void paymentQuery.refetch();
+        break;
+      default:
+        break;
     }
+  }
 
-    if (chosen.length !== selectedIds.length) {
-      setSubmitError(
-        "One of the selected services is no longer available. Please pick again.",
+  async function startPayment() {
+    if (!booking || payingRef.current) return;
+
+    payingRef.current = true;
+    setPaying(true);
+    setPayError(null);
+    setAwaitingConfirmation(false);
+
+    // One key per checkout attempt. Reusing it on retry is what stops a lost
+    // response from creating a second Payment row or a second checkout.
+    const paymentKey = booking.paymentKey ?? newIdempotencyKey();
+    if (!booking.paymentKey) {
+      setBooking((current) =>
+        current ? { ...current, paymentKey } : current,
       );
-      return;
     }
-
-    // Capture the chosen day now: once the booking lands, the time is no longer
-    // open, so it drops out of the calendar and would fall back to today.
-    if (!selectedDate) {
-      setSubmitError("Pick a day and time again — that time is no longer available.");
-      return;
-    }
-    const bookedDay = dayOptionFromKey(selectedDate);
-
-    setSubmitError(null);
 
     try {
+      const result = await createCheckout.mutateAsync({
+        appointmentId: booking.id,
+        manageToken: booking.manageToken,
+        idempotencyKey: paymentKey,
+      });
+
+      if ("alreadyPaid" in result) {
+        setAwaitingConfirmation(true);
+        await paymentQuery.refetch();
+        return;
+      }
+
+      await openBachsOverlay(result.checkoutUrl, handleCheckoutEvent);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not open the payment page. Please try again.";
+      setPayError(message);
+
+      // An expired or cancelled checkout cannot be reopened. Clearing the key
+      // makes the next click create a new attempt instead of repeating the 409.
+      if (/no longer active|start a new payment/i.test(message)) {
+        setBooking((current) =>
+          current ? { ...current, paymentKey: null } : current,
+        );
+      }
+    } finally {
+      payingRef.current = false;
+      setPaying(false);
+    }
+  }
+
+  // These refs are only touched when the form submits, never during render.
+  // eslint-disable-next-line react-hooks/refs
+  const submitBooking = handleSubmit(async (values) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+
+    try {
+      if (!chosenSlot) {
+        setSubmitError("Pick a time again — that slot is no longer available.");
+        return;
+      }
+
+      if (chosen.length !== selectedIds.length) {
+        setSubmitError(
+          "One of the selected services is no longer available. Please pick again.",
+        );
+        return;
+      }
+
+      // Capture the chosen day now: once the booking lands, the time is no longer
+      // open, so it drops out of the calendar and would fall back to today.
+      if (!selectedDate) {
+        setSubmitError("Pick a day and time again — that time is no longer available.");
+        return;
+      }
+      const bookedDay = dayOptionFromKey(selectedDate);
+
+      setSubmitError(null);
+
+      // Generated once for this booking. If the request has to be retried
+      // (double click, lost response), the server sees the same key and returns
+      // the existing booking instead of creating another one.
+      const bookingKey = bookingKeyRef.current ?? newIdempotencyKey();
+      bookingKeyRef.current = bookingKey;
+
       const appointment = await createBooking.mutateAsync({
         date: selectedDate,
         time: chosenSlot.time, // raw value from the API, unchanged
@@ -1175,31 +1314,54 @@ export function BookingFlow() {
         phone: values.phone.trim(),
         note: values.note.trim() || undefined,
         photoIds: photos.map((photo) => photo.publicId),
+        idempotencyKey: bookingKey,
       });
 
       persistGuest(values.name, values.phone);
       setRemembered(true);
-      setBooked({
+
+      const snapshot: BookingSnapshot = {
+        id: appointment.id,
+        reference: appointment.reference,
+        manageToken: appointment.manageToken,
         services: appointment.services,
         total: appointment.price,
         day: bookedDay,
         time: chosenSlot.time,
         createdAt: appointment.createdAt,
-      });
-      setReference(appointment.reference);
+        name: values.name.trim(),
+        phone: values.phone.trim(),
+        note: values.note.trim(),
+        photoName:
+          photos.length > 0
+            ? `${photos.length} ${photos.length === 1 ? "photo" : "photos"} attached`
+            : null,
+        bookingKey,
+        paymentKey: null,
+        // eslint-disable-next-line react-hooks/purity
+        savedAt: Date.now(),
+      };
+
+      // The booking exists now, so the next booking gets a fresh key.
+      bookingKeyRef.current = null;
+      setBooking(snapshot);
+      setPayError(null);
+      setAwaitingConfirmation(appointment.paymentStatus === "PENDING");
     } catch (error) {
       setSubmitError(
         error instanceof Error
           ? error.message
           : "Could not confirm your booking. Please try again.",
       );
-      // Someone may have taken the slot while the form was being filled in.
-      setTime(null);
+      // Availability refetches on failure; the time check above catches a slot
+      // that was taken while the form was being filled in.
+    } finally {
+      submittingRef.current = false;
     }
   });
 
   function handleNext() {
-    if (!canProceed) return;
+    if (!canProceed || submittingRef.current) return;
 
     if (step === 0) {
       goToStep(1);
@@ -1260,29 +1422,42 @@ export function BookingFlow() {
     setPhotoError(null);
     setSelectedDate(null);
     setTime(null);
-    setReference(null);
-    setBooked(null);
+    setBooking(null);
     setSubmitError(null);
+    setPayError(null);
+    setPaying(false);
+    setAwaitingConfirmation(false);
+    bookingKeyRef.current = null;
+    clearBooking();
     reset({ name: "", phone: "", note: "" });
   }
 
-  if (reference && booked) {
+  if (booking) {
+    const liveStatus = paymentQuery.data?.paymentStatus ?? "UNPAID";
+    const confirming =
+      awaitingConfirmation &&
+      (liveStatus === "PENDING" || liveStatus === "UNPAID");
+
     return (
       <BookingConfirmation
-        reference={reference}
-        services={booked.services}
-        day={booked.day}
-        time={formatTime(booked.time)}
-        createdAt={booked.createdAt}
-        name={getValues("name")}
-        phone={getValues("phone")}
-        note={getValues("note")}
-        photoName={
-          photos.length > 0
-            ? `${photos.length} ${photos.length === 1 ? "photo" : "photos"} attached`
-            : null
-        }
-        total={booked.total}
+        reference={booking.reference}
+        services={booking.services}
+        day={booking.day}
+        time={formatTime(booking.time)}
+        createdAt={booking.createdAt}
+        name={booking.name}
+        phone={booking.phone}
+        note={booking.note}
+        photoName={booking.photoName}
+        total={booking.total}
+        paymentStatus={liveStatus}
+        payment={paymentQuery.data?.payment ?? null}
+        paidAt={paymentQuery.data?.paidAt ?? null}
+        paying={paying || createCheckout.isPending}
+        confirming={confirming}
+        checking={paymentQuery.isPending && Boolean(booking.paymentKey)}
+        payError={payError}
+        onPay={() => void startPayment()}
         onBookAnother={resetFlow}
       />
     );
@@ -1301,7 +1476,7 @@ export function BookingFlow() {
         Book your visit
       </h1>
       <p className="mt-3 max-w-[30rem] text-[14px] leading-relaxed text-muted sm:text-[15px]">
-        No account needed. Just pick, choose a time, and you&rsquo;re done.
+        No account needed. Pick, choose a time, and pay securely.
       </p>
 
       <div className="mt-6">
@@ -1634,7 +1809,7 @@ export function BookingFlow() {
             className="mt-3"
             services={chosen}
             total={total}
-            label="Total due in studio"
+            label="Total to pay"
           />
 
           <div className="mt-6 flex flex-col gap-5">
@@ -1757,7 +1932,7 @@ export function BookingFlow() {
                 <span aria-hidden="true">→</span>
               </span>
             ) : (
-              "Confirm booking"
+              "Continue to payment"
             )}
           </button>
         </div>

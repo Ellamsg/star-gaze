@@ -307,7 +307,17 @@ export async function appointmentsForDay(dateKey: string) {
 
   return prisma.appointment.findMany({
     where: {
-      status: { in: [...ACTIVE_STATUSES] },
+      AND: [
+        { status: { in: [...ACTIVE_STATUSES] } },
+        {
+          // An unpaid booking stops holding its slot once the hold expires.
+          OR: [
+            { status: { not: "PENDING" } },
+            { paymentExpiresAt: null },
+            { paymentExpiresAt: { gt: new Date() } },
+          ],
+        },
+      ],
       startAt: { lt: end },
       endAt: { gt: start },
     },
@@ -388,7 +398,16 @@ export async function getMonthState(
     }),
     prisma.appointment.findMany({
       where: {
-        status: { in: [...ACTIVE_STATUSES] },
+        AND: [
+          { status: { in: [...ACTIVE_STATUSES] } },
+          {
+            OR: [
+              { status: { not: "PENDING" } },
+              { paymentExpiresAt: null },
+              { paymentExpiresAt: { gt: new Date() } },
+            ],
+          },
+        ],
         startAt: { lt: rangeEnd },
         endAt: { gt: rangeStart },
       },

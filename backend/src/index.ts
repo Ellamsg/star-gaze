@@ -11,6 +11,7 @@ import { authRouter } from "./routes/auth.routes";
 import { availabilityRouter } from "./routes/availability.routes";
 import { categoryRouter } from "./routes/category.routes";
 import { clientRouter } from "./routes/client.routes";
+import { paymentRouter, webhookRouter } from "./routes/payment.routes";
 import { serviceRouter } from "./routes/service.routes";
 import { uploadRouter } from "./routes/upload.routes";
 
@@ -31,6 +32,17 @@ const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
 
 app.use(helmet());
 app.use(cors({ origin: allowedOrigins, credentials: true }));
+
+/**
+ * Bachs signs the raw request bytes, so this route must be mounted before
+ * express.json(). Parsing first and re-serialising would break the HMAC.
+ */
+app.use(
+  "/api/webhooks",
+  express.raw({ type: "application/json" }),
+  webhookRouter
+);
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -72,6 +84,7 @@ app.use("/api/services", serviceRouter);
 app.use("/api/categories", categoryRouter);
 app.use("/api/availability", availabilityRouter);
 app.use("/api/appointments", appointmentRouter);
+app.use("/api/payments", paymentRouter);
 app.use("/api/clients", clientRouter);
 app.use("/api/uploads", uploadRouter); // ← add this
 /* ------------------------------ error handling ----------------------------- */

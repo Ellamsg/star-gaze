@@ -16,6 +16,19 @@ import type {
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+const PAYMENT_HOLD_MINUTES = Math.max(
+  5,
+  Number(process.env.PAYMENT_HOLD_MINUTES ?? 30) || 30
+);
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
 /** "PL-8F3K2M" — short enough to read over the phone. */
 function makeReference(): string {
   let code = "";
@@ -42,6 +55,11 @@ async function cancelRecord(appointment: {
     throw new HttpError(409, "Completed bookings cannot be cancelled.");
   }
 
+  const paid = await prisma.payment.findFirst({
+    where: { appointmentId: appointment.id, status: "PAID" },
+    select: { id: true },
+  });
+
   await prisma.$transaction([
     prisma.appointment.update({
       where: { id: appointment.id },
@@ -53,6 +71,18 @@ async function cancelRecord(appointment: {
           prisma.availabilitySlot.update({
             where: { id: appointment.slotId },
             data: { status: "OPEN" },
+          }),
+        ]
+      : []),
+    ...(paid
+      ? [
+          prisma.payment.update({
+            where: { id: paid.id },
+            data: {
+              needsReview: true,
+              failureReason:
+                "Booking cancelled after payment — refund may be due.",
+            },
           }),
         ]
       : []),
@@ -86,6 +116,16 @@ type AppointmentRow = {
     service: { id: string; name: string };
   }>;
   photos: Array<{ id: string; url: string }>;
+  payments: Array<{
+    id: string;
+    reference: string;
+    status: string;
+    amount: unknown;
+    currency: string;
+    checkoutId: string | null;
+    paidAt: Date | null;
+    needsReview: boolean;
+  }>;
 };
 
 /**
@@ -129,6 +169,83 @@ function toAdminDto(appointment: AppointmentRow) {
       id: photo.id,
       url: photo.url,
     })),
+    payment: appointment.payments[0]
+      ? {
+          reference: appointment.payments[0].reference,
+          status: appointment.payments[0].status,
+          amount: Number(appointment.payments[0].amount),
+          currency: appointment.payments[0].currency,
+          checkoutId: appointment.payments[0].checkoutId,
+          paidAt:
+            appointment.payments[0].paidAt?.toISOString() ?? null,
+          needsReview: appointment.payments[0].needsReview,
+        }
+      : null,
+  };
+}
+
+/* --------------------- public DTO (booking response) --------------------- */
+
+type PublicAppointmentRow = {
+  id: string;
+  reference: string;
+  manageToken: string;
+  status: string;
+  startAt: Date;
+  endAt: Date;
+  createdAt: Date;
+  price: unknown;
+  items: Array<{
+    price: unknown;
+    durationMin: number;
+    service: { id: string; name: string };
+  }>;
+  payments: Array<{
+    reference: string;
+    status: string;
+    amount: unknown;
+    currency: string;
+    checkoutId: string | null;
+    paidAt: Date | null;
+    needsReview: boolean;
+  }>;
+};
+
+function toPublicDto(appointment: PublicAppointmentRow) {
+  const paid = appointment.payments.find(
+    (payment) => payment.status === "PAID"
+  );
+  const latest = appointment.payments[0];
+
+  return {
+    id: appointment.id,
+    reference: appointment.reference,
+    manageToken: appointment.manageToken,
+    status: appointment.status,
+    startAt: appointment.startAt.toISOString(),
+    endAt: appointment.endAt.toISOString(),
+    createdAt: appointment.createdAt.toISOString(),
+    price: Number(appointment.price),
+    // Prices come from the saved items, not the live service table, so the
+    // confirmation shows exactly what this booking was charged.
+    services: appointment.items.map((item) => ({
+      id: item.service.id,
+      name: item.service.name,
+      price: Number(item.price),
+      durationMin: item.durationMin,
+    })),
+    paymentStatus: paid ? "PAID" : latest?.status ?? "UNPAID",
+    payment: latest
+      ? {
+          reference: latest.reference,
+          status: latest.status,
+          amount: Number(latest.amount),
+          currency: latest.currency,
+          checkoutId: latest.checkoutId,
+          paidAt: latest.paidAt?.toISOString() ?? null,
+          needsReview: latest.needsReview,
+        }
+      : null,
   };
 }
 
@@ -144,6 +261,20 @@ export async function listAppointments(
       slot: { select: { id: true, startAt: true, endAt: true } },
       items: { include: { service: { select: { id: true, name: true } } } },
       photos: { select: { id: true, url: true } },
+      payments: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: {
+          id: true,
+          reference: true,
+          status: true,
+          amount: true,
+          currency: true,
+          checkoutId: true,
+          paidAt: true,
+          needsReview: true,
+        },
+      },
     },
     orderBy: { startAt: "desc" },
   });
@@ -157,6 +288,22 @@ export async function createAppointment(
   res: Response
 ): Promise<void> {
   const input = req.body as CreateAppointmentInput;
+
+  /* 0 — a retry of the same booking returns the original booking */
+  if (input.idempotencyKey) {
+    const existingBooking = await prisma.appointment.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      include: {
+        items: { include: { service: true } },
+        payments: { orderBy: { createdAt: "desc" }, take: 1 },
+      },
+    });
+
+    if (existingBooking) {
+      res.status(200).json({ data: toPublicDto(existingBooking) });
+      return;
+    }
+  }
 
   /* 1 — services must exist and fit the requested time */
   const uniqueIds = [...new Set(input.serviceIds)];
@@ -261,7 +408,8 @@ if (input.photoIds?.length) {
       });
 
   /* 4 — claim the time + create the booking atomically */
-  const appointment = await prisma.$transaction(async (tx) => {
+  const createBooking = () =>
+    prisma.$transaction(async (tx) => {
     if (slotId) {
       const claimed = await tx.availabilitySlot.updateMany({
         where: { id: slotId, status: "OPEN" },
@@ -277,6 +425,17 @@ if (input.photoIds?.length) {
       // for this studio-local date. The second request re-checks overlap after
       // the first one commits and gets a clean 409.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`booking:${input.date}`}))`;
+
+      // Unpaid bookings release their slot after the hold window. Do this
+      // inside the lock so a new booking cannot overlap an expired one.
+      await tx.appointment.updateMany({
+        where: {
+          status: "PENDING",
+          paymentExpiresAt: { lt: new Date() },
+          payments: { none: { status: "PAID" } },
+        },
+        data: { status: "CANCELLED" },
+      });
 
       const conflict = await tx.appointment.count({
         where: {
@@ -315,6 +474,10 @@ if (input.photoIds?.length) {
       data: {
         reference: makeReference(),
         manageToken: randomUUID(),
+        idempotencyKey: input.idempotencyKey ?? null,
+        paymentExpiresAt: new Date(
+          Date.now() + PAYMENT_HOLD_MINUTES * 60_000
+        ),
         clientId: client.id,
         serviceId: services[0].id,
         slotId,
@@ -337,30 +500,39 @@ if (input.photoIds?.length) {
       })),
     },
       },
-      include: { items: { include: { service: true } },photos: true },
+      include: {
+        items: { include: { service: true } },
+        photos: true,
+        payments: { orderBy: { createdAt: "desc" }, take: 1 },
+      },
     });
-  });
+    });
 
-  res.status(201).json({
-    data: {
-      id: appointment.id,
-      reference: appointment.reference,
-      manageToken: appointment.manageToken,
-      status: appointment.status,
-      startAt: appointment.startAt.toISOString(),
-      endAt: appointment.endAt.toISOString(),
-      createdAt: appointment.createdAt.toISOString(),
-      price: Number(appointment.price),
-      // Prices come from the saved items, not the live service table, so the
-      // confirmation shows exactly what this booking was charged.
-      services: appointment.items.map((item) => ({
-        id: item.service.id,
-        name: item.service.name,
-        price: Number(item.price),
-        durationMin: item.durationMin,
-      })),
-    },
-  });
+  let appointment: Awaited<ReturnType<typeof createBooking>>;
+  try {
+    appointment = await createBooking();
+  } catch (error) {
+    // Two clicks raced past the pre-check. The unique idempotency key makes
+    // the loser return the winner's booking instead of failing.
+    if (input.idempotencyKey && isUniqueConstraintError(error)) {
+      const existingBooking = await prisma.appointment.findUnique({
+        where: { idempotencyKey: input.idempotencyKey },
+        include: {
+          items: { include: { service: true } },
+          payments: { orderBy: { createdAt: "desc" }, take: 1 },
+        },
+      });
+
+      if (existingBooking) {
+        res.status(200).json({ data: toPublicDto(existingBooking) });
+        return;
+      }
+    }
+
+    throw error;
+  }
+
+  res.status(201).json({ data: toPublicDto(appointment) });
 }
 
 /* --------------- PATCH /api/appointments/:id/cancel (admin) --------------- */

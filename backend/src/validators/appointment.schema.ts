@@ -16,6 +16,8 @@ export const createAppointmentSchema = z
   .object({
     // Legacy path: an explicit slot row. New bookings send date + time.
     slotId: z.string().trim().min(1).optional(),
+    // Client-generated, reused when the same booking request is retried.
+    idempotencyKey: z.string().uuid("Use a UUID for the idempotency key").optional(),
     date: dateKey.optional(),
     time: timeKey.optional(),
     serviceIds: z

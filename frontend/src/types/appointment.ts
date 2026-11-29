@@ -1,3 +1,5 @@
+import type { PaymentStatus, PaymentSummary } from "./payment";
+
 /** Lifecycle statuses used by the admin UI. */
 export const appointmentStatuses = [
   "pending",
@@ -71,6 +73,8 @@ export type AppointmentDTO = {
   price: number;
   /** Per-service lines taken from the saved appointment items. */
   services: BookedService[];
+  paymentStatus: PaymentStatus;
+  payment: PaymentSummary | null;
 };
 
 /** Body sent to POST /api/appointments */
@@ -85,6 +89,8 @@ export type CreateAppointmentPayload = {
   email?: string;
   note?: string;
   photoIds?: string[];
+  /** Generated once per booking attempt and reused on retry. */
+  idempotencyKey?: string;
 };
 
 /** React Hook Form values — guest details step */
@@ -120,6 +126,7 @@ export type AdminAppointmentDTO = {
     service: { id: string; name: string };
   }>;
   photos: Array<{ id: string; url: string }>;
+  payment: PaymentSummary | null;
 };
 
 /** Body sent to PATCH /api/appointments/:id/status */
