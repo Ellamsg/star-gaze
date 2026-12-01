@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import helmet from "helmet";
 
+import { startReceiptSweeper } from "./lib/email";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler";
 import { analyticsRouter } from "./routes/analytics.routes";
 import { appointmentRouter } from "./routes/appointment.routes";
@@ -96,6 +97,7 @@ app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`API running on http://localhost:${PORT}`);
+  startReceiptSweeper();
 });
 
 export default app;

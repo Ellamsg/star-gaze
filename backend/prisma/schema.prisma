@@ -103,6 +103,12 @@ model Payment {
   failureReason     String?       @db.Text
   needsReview       Boolean       @default(false)
 
+  /* Booking receipt email, sent once a payment is PAID. */
+  receiptAttemptedAt DateTime?
+  receiptSentAt      DateTime?
+  receiptMessageId   String?       @db.VarChar(100)
+  receiptError       String?       @db.Text
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

@@ -81,7 +81,13 @@ export function SiteFooter() {
           <p>
             © 2026 {studio.name} · {studio.address}, {studio.city}
           </p>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Link href="/privacy" className="transition-colors hover:text-pink">
+              Privacy
+            </Link>
+            <Link href="/terms" className="transition-colors hover:text-pink">
+              Terms
+            </Link>
             <a
               href={studio.instagram}
               target="_blank"

@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 
 import { BachsError, createBachsCheckout } from "../lib/bachs";
+import { sendBookingReceipt } from "../lib/email";
 import { HttpError } from "../lib/http-error";
 import { prisma } from "../lib/prisma";
 import { verifyBachsSignature } from "../lib/webhook-signature";
@@ -303,6 +304,13 @@ export async function getPaymentStatus(
   );
   const latest = appointment.payments[0];
 
+  // Any status poll is also a chance to retry a receipt that failed earlier.
+  if (paid && !paid.receiptSentAt) {
+    void sendBookingReceipt(paid.id).catch((error) => {
+      console.error("[email] unexpected receipt retry error", error);
+    });
+  }
+
   res.json({
     data: {
       id: appointment.id,
@@ -538,15 +546,30 @@ async function handleCollectionSucceeded(
   const received = Math.round(Number(amount) * 100);
 
   if (!Number.isFinite(received) || received < expected) {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: payment.status === "PAID" ? payment.status : "UNDERPAID",
-        needsReview: true,
-        failureReason: `Received ${amount} ${currency}, expected ${payment.amount} ${payment.currency}`,
-      },
+    const reason = `Received ${amount} ${currency}, expected ${payment.amount} ${payment.currency}`;
+
+    await prisma.$transaction(async (tx) => {
+      // Never downgrade a payment that another event already marked PAID.
+      const downgraded = await tx.payment.updateMany({
+        where: { id: payment.id, status: { not: "PAID" } },
+        data: { status: "UNDERPAID", needsReview: true, failureReason: reason },
+      });
+
+      if (downgraded.count === 0) {
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            needsReview: true,
+            failureReason: `Underpaid event arrived after payment was marked paid. ${reason}`,
+          },
+        });
+      }
+
+      await tx.webhookEvent.update({
+        where: { id: eventId },
+        data: { status: "PROCESSED", processedAt: new Date(), lastError: null },
+      });
     });
-    await markProcessed(eventId);
     return;
   }
 
@@ -557,32 +580,43 @@ async function handleCollectionSucceeded(
 
   const chargeId = asString(data.charge_id);
 
-  if (payment.status === "PAID") {
-    if (chargeId && payment.chargeId && chargeId !== payment.chargeId) {
-      await prisma.payment.update({
-        where: { id: payment.id },
-        data: {
-          needsReview: true,
-          failureReason: "A second successful payment arrived for this booking.",
-        },
-      });
-    }
-    await markProcessed(eventId);
-    return;
-  }
-
   await prisma.$transaction(async (tx) => {
-    await tx.payment.updateMany({
+    // The conditional update is the race guard: only one event can move the
+    // payment from "not paid" to PAID. A duplicate/parallel event updates 0 rows.
+    const markedPaid = await tx.payment.updateMany({
       where: { id: payment.id, status: { not: "PAID" } },
       data: {
         status: "PAID",
         paidAt: new Date(),
         chargeId: chargeId ?? payment.chargeId,
         failureReason: null,
-        needsReview: received > expected ? true : payment.needsReview,
+        // Only raise the flag here; leave an existing review flag untouched.
+        ...(received > expected ? { needsReview: true } : {}),
       },
     });
 
+    if (markedPaid.count === 0) {
+      // Already PAID. A different charge id means the customer was charged
+      // twice, so keep the booking paid but surface it for a manual refund.
+      const current = await tx.payment.findUnique({
+        where: { id: payment.id },
+        select: { chargeId: true },
+      });
+
+      if (chargeId && current?.chargeId && chargeId !== current.chargeId) {
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            needsReview: true,
+            failureReason:
+              "A second successful payment arrived for this booking.",
+          },
+        });
+      }
+    }
+
+    // Confirming is idempotent and also covers a paid payment whose booking is
+    // still PENDING for any reason.
     const confirmed = await tx.appointment.updateMany({
       where: { id: payment.appointmentId, status: "PENDING" },
       data: { status: "CONFIRMED", paymentExpiresAt: null },
@@ -614,6 +648,11 @@ async function handleCollectionSucceeded(
       data: { status: "PROCESSED", processedAt: new Date(), lastError: null },
     });
   });
+
+  // Best-effort and self-locking: never fail the payment webhook over email.
+  void sendBookingReceipt(payment.id).catch((error) => {
+    console.error("[email] unexpected receipt error", error);
+  });
 }
 
 async function handleCollectionFailed(
@@ -626,15 +665,14 @@ async function handleCollectionFailed(
     return;
   }
 
-  if (payment.status !== "PAID") {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: "FAILED",
-        failureReason: asString(data.reason) ?? "Payment failed",
-      },
-    });
-  }
+  // Conditional: a late "failed" event must never undo a PAID payment.
+  await prisma.payment.updateMany({
+    where: { id: payment.id, status: { not: "PAID" } },
+    data: {
+      status: "FAILED",
+      failureReason: asString(data.reason) ?? "Payment failed",
+    },
+  });
 
   await markProcessed(eventId);
 }
@@ -649,13 +687,20 @@ async function handleCollectionUnderpaid(
     return;
   }
 
-  if (payment.status !== "PAID") {
+  const reason = asString(data.reason) ?? "Payment was underpaid";
+
+  // Conditional: a late "underpaid" event must never undo a PAID payment.
+  const updated = await prisma.payment.updateMany({
+    where: { id: payment.id, status: { not: "PAID" } },
+    data: { status: "UNDERPAID", needsReview: true, failureReason: reason },
+  });
+
+  if (updated.count === 0) {
     await prisma.payment.update({
       where: { id: payment.id },
       data: {
-        status: "UNDERPAID",
         needsReview: true,
-        failureReason: asString(data.reason) ?? "Payment was underpaid",
+        failureReason: `Underpaid event arrived after payment was marked paid. ${reason}`,
       },
     });
   }
@@ -669,9 +714,10 @@ async function handleCheckoutExpired(
 ): Promise<void> {
   const payment = await findPayment(data);
 
-  if (payment && payment.status === "PENDING") {
-    await prisma.payment.update({
-      where: { id: payment.id },
+  if (payment) {
+    // Conditional: expiry must not overwrite PAID/FAILED/UNDERPAID.
+    await prisma.payment.updateMany({
+      where: { id: payment.id, status: "PENDING" },
       data: { status: "EXPIRED" },
     });
   }

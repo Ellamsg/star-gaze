@@ -97,6 +97,7 @@ export type CreateAppointmentPayload = {
 export type GuestFormValues = {
   name: string;
   phone: string;
+  email: string;
   note: string;
 };
 

@@ -929,11 +929,15 @@ import { backButton, inputBase, nextButton } from "./ui";
 const TOTAL_STEPS = 3;
 const GUEST_KEY = "petal.guest";
 
-function persistGuest(name: string, phone: string) {
+function persistGuest(name: string, phone: string, email: string) {
   try {
     window.localStorage.setItem(
       GUEST_KEY,
-      JSON.stringify({ name: name.trim(), phone: phone.trim() }),
+      JSON.stringify({
+        name: name.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
+      }),
     );
   } catch {
     /* storage blocked — the booking still works for this session */
@@ -1001,7 +1005,7 @@ export function BookingFlow() {
     reset,
     formState: { errors },
   } = useForm<GuestFormValues>({
-    defaultValues: { name: "", phone: "", note: "" },
+    defaultValues: { name: "", phone: "", email: "", note: "" },
   });
 
   /* The calendar starts on the current month once the page is in the browser. */
@@ -1015,13 +1019,18 @@ export function BookingFlow() {
     try {
       const raw = window.localStorage.getItem(GUEST_KEY);
       if (!raw) return;
-      const parsed = JSON.parse(raw) as { name?: unknown; phone?: unknown };
+      const parsed = JSON.parse(raw) as {
+        name?: unknown;
+        phone?: unknown;
+        email?: unknown;
+      };
       const nextName = typeof parsed.name === "string" ? parsed.name : "";
       const nextPhone = typeof parsed.phone === "string" ? parsed.phone : "";
+      const nextEmail = typeof parsed.email === "string" ? parsed.email : "";
       if (!nextName && !nextPhone) return;
 
       // Device-local data can only be read after hydration.
-      reset({ name: nextName, phone: nextPhone, note: "" });
+      reset({ name: nextName, phone: nextPhone, email: nextEmail, note: "" });
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setRemembered(true);
     } catch {
@@ -1312,12 +1321,13 @@ export function BookingFlow() {
         serviceIds: chosen.map((service) => service.id),
         name: values.name.trim(),
         phone: values.phone.trim(),
+        email: values.email.trim(),
         note: values.note.trim() || undefined,
         photoIds: photos.map((photo) => photo.publicId),
         idempotencyKey: bookingKey,
       });
 
-      persistGuest(values.name, values.phone);
+      persistGuest(values.name, values.phone, values.email);
       setRemembered(true);
 
       const snapshot: BookingSnapshot = {
@@ -1769,8 +1779,8 @@ export function BookingFlow() {
             Last bit — who are we booking?
           </h2>
           <p className="mt-2 text-[14px] leading-relaxed text-muted">
-            No account, no password. Just a name and number so we can hold your
-            slot.
+            No account, no password. Just your name, number and email so we can
+            hold your slot and send your receipt.
           </p>
 
           {remembered ? (
@@ -1875,6 +1885,41 @@ export function BookingFlow() {
 
             <label className="flex flex-col gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
+                Email{" "}
+                <span className="font-normal normal-case tracking-normal text-muted/70">
+                  — for your receipt
+                </span>
+              </span>
+              <input
+                id="guest-email"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "guest-email-error" : undefined}
+                className={`${inputBase} ${errors.email ? "border-pink" : ""}`}
+                {...register("email", {
+                  required: "Enter an email so we can send your receipt.",
+                  pattern: {
+                    value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+                    message: "Enter a valid email address.",
+                  },
+                })}
+              />
+              {errors.email ? (
+                <span
+                  id="guest-email-error"
+                  role="alert"
+                  className="text-[12.5px] text-pink"
+                >
+                  {errors.email.message}
+                </span>
+              ) : null}
+            </label>
+
+            <label className="flex flex-col gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
                 Anything we should know? (optional)
               </span>
               <textarea
@@ -1886,6 +1931,24 @@ export function BookingFlow() {
               />
             </label>
           </div>
+
+          <p className="mt-5 text-[12px] leading-relaxed text-muted/80">
+            By continuing to payment you agree to our{" "}
+            <Link
+              href="/terms"
+              className="text-cream underline underline-offset-4 transition-colors hover:text-pink"
+            >
+              terms and conditions
+            </Link>{" "}
+            and{" "}
+            <Link
+              href="/privacy"
+              className="text-cream underline underline-offset-4 transition-colors hover:text-pink"
+            >
+              privacy policy
+            </Link>
+            .
+          </p>
         </div>
       ) : null}
 
