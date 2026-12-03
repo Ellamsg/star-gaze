@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 
 import { BachsError, createBachsCheckout } from "../lib/bachs";
 import { sendBookingReceipt } from "../lib/email";
+import { syncPaymentFromBachs } from "../lib/payment-sync";
 import { HttpError } from "../lib/http-error";
 import { prisma } from "../lib/prisma";
 import { verifyBachsSignature } from "../lib/webhook-signature";
@@ -652,6 +653,12 @@ async function handleCollectionSucceeded(
   // Best-effort and self-locking: never fail the payment webhook over email.
   void sendBookingReceipt(payment.id).catch((error) => {
     console.error("[email] unexpected receipt error", error);
+  });
+
+  // The webhook does not carry method/fee/customer details, so pull them from
+  // the checkout session for the admin payments page. Failure is harmless.
+  void syncPaymentFromBachs(payment.id, { force: true }).catch((error) => {
+    console.error("[payments] could not sync Bachs details", error);
   });
 }
 

@@ -103,17 +103,30 @@ model Payment {
   failureReason     String?       @db.Text
   needsReview       Boolean       @default(false)
 
-  /* Booking receipt email, sent once a payment is PAID. */
+  /* Bachs receipt email, sent once a payment is PAID. */
   receiptAttemptedAt DateTime?
   receiptSentAt      DateTime?
   receiptMessageId   String?       @db.VarChar(100)
   receiptError       String?       @db.Text
+
+  /* Details fetched from the Bachs checkout session for the admin dashboard. */
+  method           String?   @db.VarChar(40) // BANK_TRANSFER, CARD, ...
+  methodDetail     String?   @db.VarChar(80) // "•••• 2950"
+  feeAmount        Decimal?  @db.Decimal(10, 2)
+  settlementAmount Decimal?  @db.Decimal(10, 2)
+  customerName     String?   @db.VarChar(160)
+  customerEmail    String?   @db.VarChar(320)
+  receiptUrl       String?   @db.Text
+  providerStatus   String?   @db.VarChar(40)
+  providerData     Json?
+  providerSyncedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([appointmentId, status])
   @@index([status])
+  @@index([createdAt])
   @@map("payments")
 }
 

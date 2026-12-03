@@ -17,6 +17,47 @@ export type BachsCheckoutSession = {
   reference: string | null;
 };
 
+/** The charge object Bachs attaches once a checkout has been paid. */
+export type BachsCharge = {
+  payment_id?: string | null;
+  reference?: string | null;
+  checkout_id?: string | null;
+  status?: string | null;
+  amount?: string | null;
+  amount_paid?: string | null;
+  amount_remaining?: string | null;
+  currency?: string | null;
+  fees?: {
+    amount?: string | null;
+    currency?: string | null;
+  } | null;
+  payment_method?: string | null;
+  payment_method_details?: unknown;
+  customer?: {
+    name?: string | null;
+    email?: string | null;
+  } | null;
+  receipt_url?: string | null;
+  meta?: Record<string, unknown> | null;
+};
+
+/** Full checkout-session response, used by the admin payment dashboard. */
+export type BachsCheckoutDetails = BachsCheckoutSession & {
+  amount?: string | null;
+  payment_status?: string | null;
+  charge?: BachsCharge | null;
+  customer?: {
+    id?: string | null;
+    name?: string | null;
+    email?: string | null;
+  } | null;
+  customer_details?: {
+    name?: string | null;
+    email?: string | null;
+  } | null;
+  metadata?: Record<string, unknown> | null;
+};
+
 export class BachsError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -166,8 +207,8 @@ export async function createBachsCheckout(
 /** Used to re-check an ambiguous webhook before confirming a booking. */
 export async function retrieveBachsCheckout(
   checkoutId: string
-): Promise<BachsCheckoutSession> {
-  return request<BachsCheckoutSession>(
+): Promise<BachsCheckoutDetails> {
+  return request<BachsCheckoutDetails>(
     `/v1/checkout-sessions/${encodeURIComponent(checkoutId)}`
   );
 }

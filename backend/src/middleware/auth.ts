@@ -17,6 +17,8 @@ export type Permission =
   | "appointments:write"
   | "clients:read"
   | "clients:write"
+  | "payments:read"
+  | "payments:write"
   | "team:write"
   | "settings:write"
   | "analytics:read";
@@ -29,6 +31,8 @@ const ALL_PERMISSIONS: Permission[] = [
   "appointments:write",
   "clients:read",
   "clients:write",
+  "payments:read",
+  "payments:write",
   "team:write",
   "settings:write",
   "analytics:read",
@@ -49,6 +53,8 @@ const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
     "appointments:write",
     "clients:read",
     "clients:write",
+    "payments:read",
+    "payments:write",
     "analytics:read",
   ],
   TECH: ["appointments:read"],

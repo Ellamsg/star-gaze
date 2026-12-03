@@ -323,28 +323,51 @@ async function markReceiptFailed(
  * Safe to call more than once: the conditional update below is the send lock,
  * and Resend's idempotency key is a second guard.
  */
-export async function sendBookingReceipt(paymentId: string): Promise<void> {
-  const claimed = await prisma.payment.updateMany({
-    where: {
-      id: paymentId,
-      status: "PAID",
-      receiptSentAt: null,
-      OR: [
-        { receiptAttemptedAt: null },
-        {
-          receiptAttemptedAt: {
-            lt: new Date(Date.now() - RETRY_AFTER_MS),
-          },
-        },
-      ],
-    },
-    data: {
-      receiptAttemptedAt: new Date(),
-      receiptError: null,
-    },
-  });
+export type ReceiptResult = {
+  sent: boolean;
+  skipped?: boolean;
+  error?: string;
+  messageId?: string;
+};
 
-  if (claimed.count === 0) return;
+export async function sendBookingReceipt(
+  paymentId: string,
+  options: { force?: boolean } = {}
+): Promise<ReceiptResult> {
+  if (options.force) {
+    // Manual resend: ignore the normal "already sent" lock, but still require
+    // a PAID payment.
+    const marked = await prisma.payment.updateMany({
+      where: { id: paymentId, status: "PAID" },
+      data: { receiptAttemptedAt: new Date(), receiptError: null },
+    });
+
+    if (marked.count === 0) {
+      return { sent: false, error: "Only a paid payment can send a receipt." };
+    }
+  } else {
+    const claimed = await prisma.payment.updateMany({
+      where: {
+        id: paymentId,
+        status: "PAID",
+        receiptSentAt: null,
+        OR: [
+          { receiptAttemptedAt: null },
+          {
+            receiptAttemptedAt: {
+              lt: new Date(Date.now() - RETRY_AFTER_MS),
+            },
+          },
+        ],
+      },
+      data: {
+        receiptAttemptedAt: new Date(),
+        receiptError: null,
+      },
+    });
+
+    if (claimed.count === 0) return { sent: false, skipped: true };
+  }
 
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
@@ -361,13 +384,13 @@ export async function sendBookingReceipt(paymentId: string): Promise<void> {
 
   if (!payment) {
     await markReceiptFailed(paymentId, "Payment not found");
-    return;
+    return { sent: false, error: "Payment not found." };
   }
 
   const to = payment.appointment.client.email?.trim();
   if (!to) {
     await markReceiptFailed(paymentId, "No email address on file for this client");
-    return;
+    return { sent: false, error: "No email address on file for this client." };
   }
 
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -377,7 +400,10 @@ export async function sendBookingReceipt(paymentId: string): Promise<void> {
       paymentId,
       "Email is not configured (RESEND_API_KEY or EMAIL_FROM is missing)"
     );
-    return;
+    return {
+      sent: false,
+      error: "Email is not configured on the server.",
+    };
   }
 
   const appointment = payment.appointment;
@@ -429,7 +455,7 @@ export async function sendBookingReceipt(paymentId: string): Promise<void> {
         html: receipt.html,
         text: receipt.text,
       },
-      { idempotencyKey: `booking-receipt/${payment.id}` }
+      { idempotencyKey: options.force ? `booking-receipt/${payment.id}/manual/${Date.now()}` : `booking-receipt/${payment.id}` }
     );
 
     if (error) throw new Error(error.message);
@@ -446,12 +472,15 @@ export async function sendBookingReceipt(paymentId: string): Promise<void> {
     console.info(
       `[email] booking receipt sent for ${appointment.reference} (${payment.reference})`
     );
+
+    return { sent: true, messageId: data?.id };
   } catch (error) {
     const message = errorMessage(error);
     await markReceiptFailed(paymentId, message, true);
     console.error(
       `[email] booking receipt failed for ${appointment.reference} (${payment.reference}): ${message}`
     );
+    return { sent: false, error: message };
   }
 }
 

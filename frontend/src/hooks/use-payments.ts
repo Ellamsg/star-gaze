@@ -1,16 +1,27 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import {
   createCheckout,
+  fetchAdminPayments,
   fetchPaymentStatus,
+  resendAdminReceipt,
+  syncAdminPayment,
   type CreateCheckoutPayload,
 } from "@/lib/api/payments";
+import type { AdminPaymentsQuery } from "@/types/payment";
 
 export const paymentKeys = {
   all: ["payments"] as const,
   status: (id: string) => [...paymentKeys.all, "status", id] as const,
+  admin: () => [...paymentKeys.all, "admin"] as const,
+  adminList: (query: AdminPaymentsQuery) =>
+    [...paymentKeys.admin(), "list", query] as const,
 };
 
 export function useCreateCheckout() {
@@ -50,5 +61,47 @@ export function usePaymentStatus(
     },
     refetchIntervalInBackground: true,
     staleTime: 0,
+  });
+}
+
+/* ----------------------------- admin dashboard ---------------------------- */
+
+/**
+ * Live payment list for /admin/payments. Keys include the full query, so
+ * changing a tab, page or filter asks the server for a fresh slice.
+ */
+export function useAdminPayments(
+  query: AdminPaymentsQuery,
+  options: { enabled?: boolean; staleTime?: number } = {}
+) {
+  return useQuery({
+    queryKey: paymentKeys.adminList(query),
+    queryFn: () => fetchAdminPayments(query),
+    staleTime: options.staleTime ?? 15_000,
+    enabled: options.enabled ?? true,
+    // Keep the previous page visible while the next one loads.
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useSyncAdminPayment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => syncAdminPayment(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.admin() });
+    },
+  });
+}
+
+export function useResendAdminReceipt() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => resendAdminReceipt(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: paymentKeys.admin() });
+    },
   });
 }

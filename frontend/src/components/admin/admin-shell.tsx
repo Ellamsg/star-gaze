@@ -8,6 +8,7 @@ import { useAdmin } from "./store";
 import { cn, IconButton, Sheet } from "./ui";
 import { Icon, type IconName } from "./icons";
 import { useAuth, useLogout } from "@/hooks/use-auth";
+import { useAdminPayments } from "@/hooks/use-payments";
 import { initials } from "@/lib/date";
 
 type NavItem = {
@@ -23,7 +24,6 @@ const navigation: NavItem[] = [
   { href: "/admin/availability", label: "Availability", icon: "clock", group: "Studio" },
   { href: "/admin/clients", label: "Clients", icon: "users", group: "Studio" },
   { href: "/admin/payments", label: "Payments", icon: "wallet", group: "Money" },
-  { href: "/admin/refunds", label: "Refunds", icon: "refund", group: "Money" },
   { href: "/admin/services", label: "Services", icon: "sparkle", group: "Manage" },
   { href: "/admin/team", label: "Team", icon: "shield", group: "Manage" },
   { href: "/admin/settings", label: "Settings", icon: "settings", group: "Manage" },
@@ -44,18 +44,22 @@ function isActive(pathname: string, href: string): boolean {
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { state, toasts, dismissToast } = useAdmin();
+  const { toasts, dismissToast } = useAdmin();
   const { data: admin } = useAuth();
   const logout = useLogout();
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const pendingPayments = state.payments.filter((payment) => payment.status === "pending").length;
-  const openRefunds = state.refunds.filter((refund) => refund.status === "requested").length;
+  // The payments badge counts real Bachs checkouts that are still open.
+  const { data: paymentSummary } = useAdminPayments(
+    { status: "all", page: 1, limit: 1 },
+    { staleTime: 60_000 }
+  );
+
+  const pendingPayments = paymentSummary?.summary.counts.open ?? 0;
   const accountName = admin?.name ?? "Admin";
 
   const badgeFor = (href: string): number => {
     if (href === "/admin/payments") return pendingPayments;
-    if (href === "/admin/refunds") return openRefunds;
     return 0;
   };
 

@@ -5,7 +5,9 @@ import cors from "cors";
 import helmet from "helmet";
 
 import { startReceiptSweeper } from "./lib/email";
+import { startPaymentSyncSweeper } from "./lib/payment-sync";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler";
+import { adminPaymentRouter } from "./routes/admin-payment.routes";
 import { analyticsRouter } from "./routes/analytics.routes";
 import { appointmentRouter } from "./routes/appointment.routes";
 import { authRouter } from "./routes/auth.routes";
@@ -86,6 +88,7 @@ app.use("/api/categories", categoryRouter);
 app.use("/api/availability", availabilityRouter);
 app.use("/api/appointments", appointmentRouter);
 app.use("/api/payments", paymentRouter);
+app.use("/api/admin/payments", adminPaymentRouter);
 app.use("/api/clients", clientRouter);
 app.use("/api/uploads", uploadRouter); // ← add this
 /* ------------------------------ error handling ----------------------------- */
@@ -98,6 +101,7 @@ app.use(errorHandler);
 app.listen(PORT, () => {
   console.log(`API running on http://localhost:${PORT}`);
   startReceiptSweeper();
+  startPaymentSyncSweeper();
 });
 
 export default app;
