@@ -1,7 +1,8 @@
 import Link from "next/link";
 
 import { Spinner } from "@/components/spinner";
-import { formatNaira, studio } from "@/data/site";
+import { useStudio } from "@/components/studio-provider";
+import { formatNaira } from "@/data/site";
 import {
   formatInstantDay,
   formatInstantTime,
@@ -14,6 +15,7 @@ import {
   type PaymentStatus,
   type PaymentSummary,
 } from "@/types/payment";
+import { telHref, whatsappHref } from "@/types/studio";
 
 import { PriceBreakdown } from "./price-breakdown";
 import { pillGhost, pillPink } from "./ui";
@@ -154,6 +156,9 @@ export function BookingConfirmation({
   onPay,
   onBookAnother,
 }: BookingConfirmationProps) {
+  const studio = useStudio();
+  const phoneHref = telHref(studio.phone);
+  const whatsapp = whatsappHref(studio.whatsapp);
   const firstName = name.trim().split(/\s+/)[0] || "there";
   const paid = paymentStatus === "PAID";
   const needsPayment = paymentStatus === "UNPAID" || paymentStatus === "PENDING";
@@ -298,15 +303,48 @@ export function BookingConfirmation({
 
       <div className="mt-7 rounded-2xl border border-white/8 bg-surface px-5 py-4 text-[13.5px] leading-relaxed text-muted">
         <p className="font-semibold text-cream">
-          {studio.name} · {studio.address}
+          {studio.name}
+          {studio.address ? ` · ${studio.address}` : ""}
         </p>
-        <p className="mt-1">{studio.city}</p>
-        <a
-          href={`tel:${studio.phone.replace(/[^0-9+]/g, "")}`}
-          className="mt-2 inline-block text-cream underline-offset-4 hover:text-pink hover:underline"
-        >
-          {studio.phone}
-        </a>
+        {studio.city ? <p className="mt-1">{studio.city}</p> : null}
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+          {studio.phone && phoneHref ? (
+            <a
+              href={phoneHref}
+              className="text-cream underline-offset-4 hover:text-pink hover:underline"
+            >
+              {studio.phone}
+            </a>
+          ) : null}
+          {studio.whatsapp && whatsapp ? (
+            <a
+              href={whatsapp}
+              target="_blank"
+              rel="noreferrer"
+              className="text-cream underline-offset-4 hover:text-pink hover:underline"
+            >
+              WhatsApp
+            </a>
+          ) : null}
+          {studio.email ? (
+            <a
+              href={`mailto:${studio.email}`}
+              className="break-all text-cream underline-offset-4 hover:text-pink hover:underline"
+            >
+              {studio.email}
+            </a>
+          ) : null}
+          {studio.instagram ? (
+            <a
+              href={studio.instagram}
+              target="_blank"
+              rel="noreferrer"
+              className="text-cream underline-offset-4 hover:text-pink hover:underline"
+            >
+              Instagram
+            </a>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-7 flex flex-wrap gap-3">

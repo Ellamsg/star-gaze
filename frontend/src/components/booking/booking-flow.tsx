@@ -901,8 +901,9 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { MAX_PHOTOS, thumbUrl, uploadPhoto, type UploadedPhoto } from "@/lib/upload-photo";
 import { Spinner } from "@/components/spinner";
+import { useStudio } from "@/components/studio-provider";
 import { MonthCalendar, monthFromKey } from "@/components/availability/month-calendar";
-import { formatNaira, studio } from "@/data/site";
+import { formatNaira } from "@/data/site";
 import { useCreateAppointment } from "@/hooks/use-appointments";
 import { usePublicDay, usePublicMonth } from "@/hooks/use-availability";
 import { useCategories } from "@/hooks/use-categories";
@@ -945,6 +946,7 @@ function persistGuest(name: string, phone: string, email: string) {
 }
 
 export function BookingFlow() {
+  const studio = useStudio();
   const [step, setStep] = useState<BookingStep>(0);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { BookingContact } from "@/components/booking/booking-contact";
 import { BookingFlow } from "@/components/booking/booking-flow";
 import { SiteHeader } from "@/components/site-header";
 
@@ -15,6 +16,7 @@ export default function BookingPage() {
       <SiteHeader />
       <main className="flex-1">
         <BookingFlow />
+        <BookingContact />
       </main>
     </>
   );

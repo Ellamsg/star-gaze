@@ -1,7 +1,10 @@
 /**
- * All content for the marketing site.
- * Nothing here is wired to the API yet — swap for fetch calls from
- * `backend/` when the booking flow goes live.
+ * Content for the marketing site.
+ *
+ * Studio contact details are edited in /admin/settings and loaded from
+ * /api/studio at runtime; the values below are the fallback used before that
+ * request finishes (and if the API is unavailable). Other content here is
+ * still static.
  */
 
 export type MenuCategory = "Nails" | "Lashes";

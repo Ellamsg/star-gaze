@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { navLinks, studio } from "@/data/site";
+import { navLinks } from "@/data/site";
+import { useStudio } from "@/components/studio-provider";
 
 export function SiteHeader() {
+  const studio = useStudio();
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
 

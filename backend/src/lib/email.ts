@@ -9,15 +9,51 @@ import { Resend } from "resend";
 
 import { prisma } from "./prisma";
 
-const STUDIO = {
-  // Keep these in sync with frontend/src/data/site.ts.
+type StudioContact = {
+  name: string;
+  address: string;
+  city: string;
+  phone: string;
+  email: string;
+};
+
+const STUDIO: StudioContact = {
+  // Fallback used only if the studio_settings row cannot be read.
   name: "Stargaze",
   address: "14 Arden Lane, Studio 3",
   city: "Lekki, Lagos",
   phone: "+234 801 234 5678",
-  // Replies and the "email the studio" link both use the inbox you configure.
   email: process.env.EMAIL_REPLY_TO?.trim() || "hello@petalandlash.studio",
 };
+
+/** Read the studio profile the owner edits in /admin/settings. */
+async function loadStudioContact(): Promise<StudioContact> {
+  try {
+    const settings = await prisma.studioSettings.findUnique({
+      where: { id: "default" },
+    });
+    if (!settings) return STUDIO;
+
+    const configuredEmail = settings.email?.trim();
+    const replyTo = process.env.EMAIL_REPLY_TO?.trim();
+    const placeholderEmail = "hello@petalandlash.studio";
+
+    return {
+      name: settings.name || STUDIO.name,
+      address: settings.address || STUDIO.address,
+      city: settings.city || STUDIO.city,
+      phone: settings.phone || STUDIO.phone,
+      // Until the owner replaces the seeded placeholder, keep showing the
+      // inbox that actually receives replies.
+      email:
+        configuredEmail && configuredEmail !== placeholderEmail
+          ? configuredEmail
+          : replyTo || configuredEmail || STUDIO.email,
+    };
+  } catch {
+    return STUDIO;
+  }
+}
 
 const RETRY_AFTER_MS = 5 * 60 * 1000;
 
@@ -100,7 +136,10 @@ export type BookingReceipt = {
 /**
  * Pure renderer so the receipt can be previewed/tested without sending.
  */
-export function renderBookingReceipt(receipt: BookingReceipt): {
+export function renderBookingReceipt(
+  receipt: BookingReceipt,
+  studio: StudioContact = STUDIO
+): {
   subject: string;
   html: string;
   text: string;
@@ -145,16 +184,16 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
     )
     .join("");
 
-  const manageHref = `mailto:${STUDIO.email}?subject=${encodeURIComponent(
+  const manageHref = `mailto:${studio.email}?subject=${encodeURIComponent(
     `Change my booking ${receipt.bookingReference}`
   )}`;
   const siteLink = site
     ? `<p style="margin:8px 0 0;color:#7b6b6e;font-size:12px;">
-         <a href="${escapeHtml(site)}" style="color:#b45572;text-decoration:underline;">Visit ${escapeHtml(STUDIO.name)}</a>
+         <a href="${escapeHtml(site)}" style="color:#b45572;text-decoration:underline;">Visit ${escapeHtml(studio.name)}</a>
        </p>`
     : "";
 
-  const subject = `Your ${STUDIO.name} booking is confirmed — ${receipt.bookingReference}`;
+  const subject = `Your ${studio.name} booking is confirmed — ${receipt.bookingReference}`;
 
   const html = `<!doctype html>
 <html lang="en">
@@ -165,7 +204,7 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
   </head>
   <body style="margin:0;padding:0;background:#f4ede4;color:#201618;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
     <div style="display:none;max-height:0;overflow:hidden;opacity:0;">
-      Payment received. Your ${escapeHtml(STUDIO.name)} appointment is confirmed.
+      Payment received. Your ${escapeHtml(studio.name)} appointment is confirmed.
     </div>
 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4ede4;padding:28px 12px;">
@@ -175,7 +214,7 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
             <tr>
               <td style="background:#201618;padding:28px 30px 24px;">
                 <div style="color:#f4ede4;font-size:20px;letter-spacing:0.12em;font-weight:700;text-transform:uppercase;">
-                  ${escapeHtml(STUDIO.name)}
+                  ${escapeHtml(studio.name)}
                 </div>
                 <div style="margin-top:8px;color:#e98ba6;font-size:12px;letter-spacing:0.16em;text-transform:uppercase;font-weight:600;">
                   Booking confirmed
@@ -226,7 +265,7 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
 
                 <p style="margin:24px 0 0;color:#5d4f52;font-size:14px;line-height:1.65;">
                   Please arrive a few minutes early. Need to change or cancel?
-                  Call <a href="tel:${escapeHtml(STUDIO.phone.replace(/[^0-9+]/g, ""))}" style="color:#b45572;text-decoration:underline;">${escapeHtml(STUDIO.phone)}</a>
+                  Call <a href="tel:${escapeHtml(studio.phone.replace(/[^0-9+]/g, ""))}" style="color:#b45572;text-decoration:underline;">${escapeHtml(studio.phone)}</a>
                   or <a href="${escapeHtml(manageHref)}" style="color:#b45572;text-decoration:underline;">email the studio</a>.
                 </p>
               </td>
@@ -234,10 +273,10 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
 
             <tr>
               <td style="background:#faf6f0;border-top:1px solid #eee4da;padding:22px 30px;">
-                <p style="margin:0;color:#201618;font-size:13px;font-weight:600;">${escapeHtml(STUDIO.name)}</p>
+                <p style="margin:0;color:#201618;font-size:13px;font-weight:600;">${escapeHtml(studio.name)}</p>
                 <p style="margin:5px 0 0;color:#7b6b6e;font-size:12px;line-height:1.6;">
-                  ${escapeHtml(STUDIO.address)}, ${escapeHtml(STUDIO.city)}<br />
-                  ${escapeHtml(STUDIO.phone)} · ${escapeHtml(STUDIO.email)}
+                  ${escapeHtml(studio.address)}, ${escapeHtml(studio.city)}<br />
+                  ${escapeHtml(studio.phone)} · ${escapeHtml(studio.email)}
                 </p>
                 ${siteLink}
                 <p style="margin:12px 0 0;color:#9a8c8f;font-size:11px;line-height:1.6;">
@@ -253,7 +292,7 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
 </html>`;
 
   const text = [
-    `${STUDIO.name} — booking confirmed`,
+    `${studio.name} — booking confirmed`,
     "",
     `Hi ${receipt.clientName},`,
     "",
@@ -276,11 +315,11 @@ export function renderBookingReceipt(receipt: BookingReceipt): {
     `Payment reference: ${receipt.paymentReference}`,
     "",
     "Please arrive a few minutes early.",
-    `To change or cancel, call ${STUDIO.phone} or email ${STUDIO.email}.`,
+    `To change or cancel, call ${studio.phone} or email ${studio.email}.`,
     "",
-    `${STUDIO.name}`,
-    `${STUDIO.address}, ${STUDIO.city}`,
-    `${STUDIO.phone} · ${STUDIO.email}`,
+    `${studio.name}`,
+    `${studio.address}, ${studio.city}`,
+    `${studio.phone} · ${studio.email}`,
     site ? `Website: ${site}` : "",
   ].join("\n");
 
@@ -428,21 +467,25 @@ export async function sendBookingReceipt(
           },
         ];
 
-  const receipt = renderBookingReceipt({
-    bookingReference: appointment.reference,
-    bookedAt: appointment.createdAt,
-    startAt: appointment.startAt,
-    endAt: appointment.endAt,
-    timeZone: process.env.STUDIO_TIMEZONE || "Africa/Lagos",
-    clientName: [appointment.client.firstName, appointment.client.lastName]
-      .filter(Boolean)
-      .join(" "),
-    services,
-    total: Number(payment.amount),
-    currency: payment.currency,
-    paymentReference: payment.reference,
-    paidAt: payment.paidAt,
-  });
+  const studio = await loadStudioContact();
+  const receipt = renderBookingReceipt(
+    {
+      bookingReference: appointment.reference,
+      bookedAt: appointment.createdAt,
+      startAt: appointment.startAt,
+      endAt: appointment.endAt,
+      timeZone: process.env.STUDIO_TIMEZONE || "Africa/Lagos",
+      clientName: [appointment.client.firstName, appointment.client.lastName]
+        .filter(Boolean)
+        .join(" "),
+      services,
+      total: Number(payment.amount),
+      currency: payment.currency,
+      paymentReference: payment.reference,
+      paidAt: payment.paidAt,
+    },
+    studio
+  );
 
   try {
     const resend = new Resend(apiKey);
@@ -450,7 +493,7 @@ export async function sendBookingReceipt(
       {
         from,
         to,
-        replyTo: process.env.EMAIL_REPLY_TO?.trim() || undefined,
+        replyTo: process.env.EMAIL_REPLY_TO?.trim() || studio.email,
         subject: receipt.subject,
         html: receipt.html,
         text: receipt.text,

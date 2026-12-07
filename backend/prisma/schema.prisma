@@ -343,3 +343,22 @@ model AppointmentPhoto {
   @@index([appointmentId])
   @@map("appointment_photos")
 }
+
+/// Single-row studio profile edited from /admin/settings and read by the
+/// public site. `id` is always "default" so there is exactly one profile.
+model StudioSettings {
+  id        String   @id @default("default") @db.VarChar(20)
+  name      String   @db.VarChar(120)
+  suffix    String?  @db.VarChar(160)
+  tagline   String?  @db.Text
+  address   String?  @db.VarChar(240)
+  city      String?  @db.VarChar(120)
+  phone     String?  @db.VarChar(40)
+  whatsapp  String?  @db.VarChar(40)
+  email     String?  @db.VarChar(320)
+  instagram String?  @db.VarChar(240)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("studio_settings")
+}

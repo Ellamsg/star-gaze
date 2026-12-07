@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Anton, DM_Sans, Geist_Mono, Instrument_Serif } from "next/font/google";
 
 import { Providers } from "@/components/providers";
+import { StudioProvider } from "@/components/studio-provider";
 
 import "./globals.css";
 
@@ -41,7 +42,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${anton.variable} ${dmSans.variable} ${geistMono.variable} ${instrumentSerif.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-canvas font-sans text-cream">
-        <Providers>{children}</Providers>
+        <Providers>
+          <StudioProvider>{children}</StudioProvider>
+        </Providers>
       </body>
     </html>
   );

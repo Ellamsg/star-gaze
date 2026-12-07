@@ -16,6 +16,7 @@ import { categoryRouter } from "./routes/category.routes";
 import { clientRouter } from "./routes/client.routes";
 import { paymentRouter, webhookRouter } from "./routes/payment.routes";
 import { serviceRouter } from "./routes/service.routes";
+import { adminStudioRouter, studioRouter } from "./routes/studio.routes";
 import { uploadRouter } from "./routes/upload.routes";
 
 const app = express();
@@ -89,6 +90,8 @@ app.use("/api/availability", availabilityRouter);
 app.use("/api/appointments", appointmentRouter);
 app.use("/api/payments", paymentRouter);
 app.use("/api/admin/payments", adminPaymentRouter);
+app.use("/api/studio", studioRouter);
+app.use("/api/admin/studio", adminStudioRouter);
 app.use("/api/clients", clientRouter);
 app.use("/api/uploads", uploadRouter); // ← add this
 /* ------------------------------ error handling ----------------------------- */

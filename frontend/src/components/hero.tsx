@@ -1,7 +1,9 @@
+"use client";
+
 import Link from "next/link";
 
+import { useStudio } from "@/components/studio-provider";
 import { NailArt } from "@/components/ui/nail-art";
-import { studio } from "@/data/site";
 
 function PlayIcon() {
   return (
@@ -19,6 +21,8 @@ function PlayIcon() {
 }
 
 export function Hero() {
+  const studio = useStudio();
+
   return (
     <section
       id="top"
@@ -36,8 +40,8 @@ export function Hero() {
           </h1>
 
           <p className="mt-8 max-w-[27rem] text-[15px] leading-[1.7] text-muted sm:text-base">
-            Nails and lashes, booked in one minute.
-            <span className="mt-1 block">No account, no stress.</span>
+            {studio.tagline ??
+              "Nails and lashes, booked in one minute. No account, no stress."}
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-x-8 gap-y-4">
@@ -67,7 +71,8 @@ export function Hero() {
               label="Soft pink gel manicure with almond-shaped nails"
             />
             <span className="absolute left-2 top-[38%] rounded-md border border-white/25 bg-[#3a2c30]/85 px-2.5 py-1.5 text-[9px] font-medium leading-none tracking-[0.02em] text-cream/85 backdrop-blur-sm sm:-left-6 sm:text-[10px]">
-              {studio.name} — {studio.suffix}
+              {studio.name}
+              {studio.suffix ? ` — ${studio.suffix}` : ""}
             </span>
           </div>
 
