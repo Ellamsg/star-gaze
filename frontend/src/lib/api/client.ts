@@ -2,11 +2,12 @@ import axios from "axios";
 
 /**
  * Pre-configured Axios instance pointing at the backend API.
- * The base URL comes from the NEXT_PUBLIC_API_URL env variable
- * (set in .env.local → http://localhost:4000 for local dev).
+ * Local dev sets NEXT_PUBLIC_API_URL=http://localhost:4000 in .env.local.
+ * In production it stays empty, so requests hit this origin and go through
+ * the /api rewrite in next.config.ts (keeps the admin cookie first-party).
  */
 const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000",
+  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "",
   headers: {
     "Content-Type": "application/json",
   },
